@@ -404,6 +404,18 @@
 
 (def ^:private ^:const uninitialized-hash nil)
 
+;; Preserve reduced values across branches. Only the outer reduction unwraps them.
+(defn- reduce-node [f init node]
+  (let [leaf? (instance? Leaf node)
+        items (if leaf? (.-keys ^Leaf node) (.-pointers ^Node node))
+        n     (arrays/alength items)]
+    (loop [i 0 acc init]
+      (if (< i n)
+        (let [item (arrays/aget items i)
+              acc' (if leaf? (f acc item) (reduce-node f acc item))]
+          (if (reduced? acc') acc' (recur (inc i) acc')))
+        acc))))
+
 (deftype BTSet [root shift cnt comparator meta ^:mutable _hash]
   Object
   (toString [this] (pr-str* this))
@@ -450,10 +462,10 @@
     (if-let [i (btset-iter this)]
       (-reduce i f)
       (f)))
-  (-reduce [this f start]
-    (if-let [i (btset-iter this)]
-      (-reduce i f start)
-      start))
+  (-reduce [_ f start]
+    (if (zero? cnt)
+      start
+      (unreduced (reduce-node f start root))))
            
   IReversible
   (-rseq [this]

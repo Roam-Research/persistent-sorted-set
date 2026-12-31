@@ -274,6 +274,37 @@
        (is (= (hash s) (hash s) (hash (with-meta s {:a 1}))))
        (is (= 1 @calls)))))
 
+#?(:cljs
+   (deftest test-reduce-whole-set
+     (doseq [n [0 1 15 16 17 31 32 33 1023 1024 1025 4097]
+             :let [xs (range n)]
+             [s expected] [[(set/from-sorted-array compare (to-array xs)) xs]
+                           [(into (set/sorted-set-by #(compare %2 %1)) xs) (reverse xs)]]]
+       (testing (str "n = " n)
+         (is (= expected (reduce conj [] s)))
+         (is (= (reduce + 10 expected) (reduce + 10 s)))
+         (is (= (take 33 expected) (into [] (take 33) s)))
+         ;; Bulk loading normally groups 24 keys per leaf and 24 leaves per branch.
+         (doseq [limit [1 16 23 24 25 31 32 33 575 576 577 2048]]
+           (let [calls  (volatile! 0)
+                 values (reduce (fn [acc x]
+                                  (let [acc' (conj acc x)]
+                                    (if (= limit (vswap! calls inc)) (reduced acc') acc')))
+                                [] s)]
+             (is (= (take limit expected) values))
+             (is (= (min limit n) @calls))))))))
+
+#?(:cljs
+   (deftest test-reduce-accumulator
+     (let [s      (into (set/sorted-set) (range 4097))
+           marker (reduced :stop)]
+       (is (identical? marker (reduce (fn [_ _] (reduced marker)) nil s)))
+       (is (identical? marker (reduce conj marker (empty s))))
+       (is (nil? (reduce (fn [_ _] (reduced nil)) true s)))
+       (is (false? (reduce (fn [_ _] (reduced false)) true s)))
+       (is (nil? (reduce (fn [_ _] nil) true s)))
+       (is (false? (reduce (fn [_ _] false) true s))))))
+
 (defn ireduce
   ([f coll] (#?(:clj .reduce :cljs -reduce) ^IReduce coll f))
   ([f val coll] (#?(:clj .reduce :cljs -reduce) ^IReduce coll f val)))
