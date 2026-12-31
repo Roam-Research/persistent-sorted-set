@@ -14,7 +14,10 @@
   :java-source-paths ["src-java"]
   :test-paths        ["test-clojure"]
 
-  :javac-options ["-Xlint:unchecked" "-Xlint:-options" "-target" "8" "-source" "8" "-bootclasspath" ~(str (or (System/getenv "JAVA8_HOME") (throw (Exception. "Please set JAVA8_HOME"))) "/jre/lib/rt.jar")]
+  ;; Newer JDKs can target the Java 8 API without a separate JDK 8 installation.
+  :javac-options ~(cond-> ["-Xlint:unchecked" "-Xlint:-options"]
+                    (not= "1.8" (System/getProperty "java.specification.version"))
+                    (conj "--release" "8"))
   :jvm-opts ["-ea"]
 
   :profiles
