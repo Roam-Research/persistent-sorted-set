@@ -249,6 +249,31 @@
           6000 -100  (irange 5000 0))))
     ))
 
+#?(:cljs
+   (deftest test-set-hash
+     (doseq [n [0 1 31 32 33 1023 1024 1025 4097]
+             :let [xs (range n)]
+             s [(set/from-sorted-array compare (to-array xs))
+                (into (set/sorted-set-by #(compare %2 %1)) xs)]]
+       (testing (str "n = " n)
+         (is (= (hash (set xs)) (hash-unordered-coll s) (hash s)))
+         (is (= :found (get (hash-map s :found) (set xs))))
+         (let [changed (conj (disj s 0) -1)]
+           (is (= (hash-unordered-coll changed) (hash changed)))
+           (is (= (hash (set xs)) (hash s))))))
+     (let [xs ["Aa" "BB" "x" "𐀀"]]
+       (is (= (hash (set xs)) (hash (into (set/sorted-set) xs)))))))
+
+#?(:cljs
+   (deftest test-set-hash-cache
+     (let [calls (volatile! 0)
+           value (reify IHash
+                   (-hash [_] (vswap! calls inc) 42))
+           s     (conj (set/sorted-set) value)]
+       (is (zero? @calls))
+       (is (= (hash s) (hash s) (hash (with-meta s {:a 1}))))
+       (is (= 1 @calls)))))
+
 (defn ireduce
   ([f coll] (#?(:clj .reduce :cljs -reduce) ^IReduce coll f))
   ([f val coll] (#?(:clj .reduce :cljs -reduce) ^IReduce coll f val)))

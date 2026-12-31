@@ -400,7 +400,7 @@
 
 ;; BTSet
 
-(declare conj disj btset-iter)
+(declare conj disj btset-iter hash-btset)
 
 (def ^:private ^:const uninitialized-hash nil)
 
@@ -428,7 +428,7 @@
       (every? #(contains? this %) other)))
 
   IHash
-  (-hash [this] (caching-hash this hash-unordered-coll _hash))
+  (-hash [this] (caching-hash this hash-btset _hash))
 
   ICollection
   (-conj [this key] (conj this key comparator))
@@ -486,6 +486,20 @@
   (-pr-writer [this writer opts]
     (pr-sequential-writer writer pr-writer "#{" " " "}" opts (seq this))))
   
+;; Match cljs.core/hash-unordered-coll without creating an iterator per key.
+;; Branch keys repeat values in the leaves, so follow only their pointers.
+(defn- hash-node [seed node]
+  (if (instance? Leaf node)
+    (let [keys (.-keys ^Leaf node)]
+      (areduce keys i sum seed
+        (bit-or (+ sum (hash (arrays/aget keys i))) 0)))
+    (let [children (.-pointers ^Node node)]
+      (areduce children i sum seed
+        (hash-node sum (arrays/aget children i))))))
+
+(defn- hash-btset [^BTSet set]
+  (mix-collection-hash (hash-node 0 (.-root set)) (count set)))
+
 (defn- keys-for [set path]
   (loop [level (.-shift set)
          node  (.-root set)]

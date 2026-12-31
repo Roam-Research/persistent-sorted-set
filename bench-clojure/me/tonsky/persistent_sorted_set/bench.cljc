@@ -66,6 +66,10 @@
 (defn reduce-300K []
   (reduce + 0 set-300K))
 
+(defn hash-300K []
+  ;; Each call needs a fresh set so the cached hash cannot be reused.
+  (hash (conj set-300K -1)))
+
 #?(:clj
     (defn into-50K []
       (into (set/sorted-set) ints-50K)))
@@ -88,6 +92,7 @@
    "doseq-300K"      doseq-300K
    "next-300K"       next-300K
    "reduce-300K"     reduce-300K
+   "hash-300K"       hash-300K
    #?@(:clj 
         ["conj-transient-10K" conj-transient-10K
          "disj-transient-10K" disj-transient-10K
