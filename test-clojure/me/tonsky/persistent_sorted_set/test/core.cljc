@@ -47,7 +47,7 @@
 
 (deftest test-slice
   (dotimes [i iters]
-    (testing "straight 3 layers"
+    (testing "straight, multiple layers"
       (let [s (into (set/sorted-set) (shuffle (irange 0 5000)))]
         (are [from to expected] (= expected (set/slice s from to))
           nil    nil    (irange 0 5000)
@@ -111,7 +111,7 @@
           5.1  5.9 nil
           11   12  nil)))
 
-    (testing "reverse 3 layers"
+    (testing "reverse, multiple layers"
       (let [s (into (set/sorted-set) (shuffle (irange 0 5000)))]
         (are [from to expected] (= expected (set/rslice s from to))
           nil    nil    (irange 5000 0)
@@ -249,6 +249,80 @@
           6000 -100  (irange 5000 0))))
     ))
 
+#?(:cljs
+   (deftest test-cljs-node-boundaries
+     (is (= 128 (:branching-factor (set/settings (set/sorted-set)))))
+     ;; A full leaf and a full root whose last leaf is full. In each case
+     ;; the exclusive end path carries into the next level (issue #20).
+     (doseq [n [128 (+ (* 127 96) 128)]
+             :let [full  (set/from-sorted-array compare (to-array (range n)))
+                   split (conj full n)]
+             [s size] [[full n] [split (inc n)] [(disj split n) n]]]
+       (let [from    (quot n 2)
+             bounded #(take (inc size) %)]
+         (is (= size (count s)))
+         (is (= (range size) (bounded (seq s))))
+         (is (= (range (dec size) -1 -1) (bounded (rseq s))))
+         (is (= (range from size) (bounded (set/slice s from n))))
+         (is (= (range (dec size) (dec from) -1) (bounded (set/rslice s n from))))
+         (is (= (dec size) (first (set/seek (seq s) (dec size)))))))))
+
+#?(:cljs
+   (deftest test-set-hash
+     (doseq [n [0 1 31 32 33 127 128 129 1023 1024 1025 4097 16385]
+             :let [xs (range n)]
+             s [(set/from-sorted-array compare (to-array xs))
+                (into (set/sorted-set-by #(compare %2 %1)) xs)]]
+       (testing (str "n = " n)
+         (is (= (hash (set xs)) (hash-unordered-coll s) (hash s)))
+         (is (= :found (get (hash-map s :found) (set xs))))
+         (let [changed (conj (disj s 0) -1)]
+           (is (= (hash-unordered-coll changed) (hash changed)))
+           (is (= (hash (set xs)) (hash s))))))
+     (let [xs ["Aa" "BB" "x" "𐀀"]]
+       (is (= (hash (set xs)) (hash (into (set/sorted-set) xs)))))))
+
+#?(:cljs
+   (deftest test-set-hash-cache
+     (let [calls (volatile! 0)
+           value (reify IHash
+                   (-hash [_] (vswap! calls inc) 42))
+           s     (conj (set/sorted-set) value)]
+       (is (zero? @calls))
+       (is (= (hash s) (hash s) (hash (with-meta s {:a 1}))))
+       (is (= 1 @calls)))))
+
+#?(:cljs
+   (deftest test-reduce-whole-set
+     (doseq [n [0 1 15 16 17 31 32 33 63 64 65 127 128 129 1023 1024 1025 4097 16385]
+             :let [xs (range n)]
+             [s expected] [[(set/from-sorted-array compare (to-array xs)) xs]
+                           [(into (set/sorted-set-by #(compare %2 %1)) xs) (reverse xs)]]]
+       (testing (str "n = " n)
+         (is (= expected (reduce conj [] s)))
+         (is (= (reduce + 10 expected) (reduce + 10 s)))
+         (is (= (take 129 expected) (into [] (take 129) s)))
+         ;; Bulk loading normally groups 96 keys per leaf and 96 leaves per branch.
+         (doseq [limit [1 32 63 64 65 95 96 97 127 128 129 2048 9215 9216 9217]]
+           (let [calls  (volatile! 0)
+                 values (reduce (fn [acc x]
+                                  (let [acc' (conj acc x)]
+                                    (if (= limit (vswap! calls inc)) (reduced acc') acc')))
+                                [] s)]
+             (is (= (take limit expected) values))
+             (is (= (min limit n) @calls))))))))
+
+#?(:cljs
+   (deftest test-reduce-accumulator
+     (let [s      (into (set/sorted-set) (range 4097))
+           marker (reduced :stop)]
+       (is (identical? marker (reduce (fn [_ _] (reduced marker)) nil s)))
+       (is (identical? marker (reduce conj marker (empty s))))
+       (is (nil? (reduce (fn [_ _] (reduced nil)) true s)))
+       (is (false? (reduce (fn [_ _] (reduced false)) true s)))
+       (is (nil? (reduce (fn [_ _] nil) true s)))
+       (is (false? (reduce (fn [_ _] false) true s))))))
+
 (defn ireduce
   ([f coll] (#?(:clj .reduce :cljs -reduce) ^IReduce coll f))
   ([f val coll] (#?(:clj .reduce :cljs -reduce) ^IReduce coll f val)))
@@ -267,7 +341,7 @@
         (is (= 0 (ireduce + s)))
         (is (= 0 (ireduce + 0 s)))))
 
-    (testing "~3 layers"
+    (testing "multiple layers"
       (let [s (into (set/sorted-set) (irange 0 5000))]
         (is (= 12502500 (ireduce +   s)))
         (is (= 12502500 (ireduce + 0 s)))
@@ -294,7 +368,7 @@
                   (is (= 35 (ireduce + 0 (set/rslice s 8 2))))]))))
 
   (testing "IChunkedSeq"
-    (testing "~3 layers"
+    (testing "multiple layers"
       (let [s (into (set/sorted-set) (irange 0 5000))]
         (is (= 12502500 (reduce-chunked + 0 s)))
         (is (= 7502500  (reduce-chunked + 0 (set/slice s 1000 4000))))
