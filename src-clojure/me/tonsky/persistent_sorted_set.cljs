@@ -400,7 +400,7 @@
 
 ;; BTSet
 
-(declare conj disj btset-iter hash-btset)
+(declare conj disj btset-iter hash-btset hash-node)
 
 (def ^:private ^:const uninitialized-hash nil)
 
@@ -498,19 +498,33 @@
   (-pr-writer [this writer opts]
     (pr-sequential-writer writer pr-writer "#{" " " "}" opts (seq this))))
   
+;; Edits replace every changed node, including in the CLJS transient API.
+;; BTSet caches the root hash. Use weak keys for child sums so discarded
+;; nodes can be collected and unhashed sets need no extra fields.
+(def ^:private node-hash-sums (js/WeakMap.))
+
+(defn- cached-hash-sum [node]
+  (if-some [sum (.get node-hash-sums node)]
+    sum
+    (let [sum (hash-node node)]
+      (.set node-hash-sums node sum)
+      sum)))
+
 ;; Match cljs.core/hash-unordered-coll without creating an iterator per key.
 ;; Branch keys repeat values in the leaves, so follow only their pointers.
-(defn- hash-node [seed node]
+;; Addition wraps at 32 bits, so we can sum subtrees independently and mix
+;; the count just once in hash-btset, which BTSet already caches.
+(defn- hash-node [node]
   (if (instance? Leaf node)
     (let [keys (.-keys ^Leaf node)]
-      (areduce keys i sum seed
+      (areduce keys i sum 0
         (bit-or (+ sum (hash (arrays/aget keys i))) 0)))
     (let [children (.-pointers ^Node node)]
-      (areduce children i sum seed
-        (hash-node sum (arrays/aget children i))))))
+      (areduce children i sum 0
+        (bit-or (+ sum (cached-hash-sum (arrays/aget children i))) 0)))))
 
 (defn- hash-btset [^BTSet set]
-  (mix-collection-hash (hash-node 0 (.-root set)) (count set)))
+  (mix-collection-hash (hash-node (.-root set)) (count set)))
 
 (defn- keys-for [set path]
   (loop [level (.-shift set)

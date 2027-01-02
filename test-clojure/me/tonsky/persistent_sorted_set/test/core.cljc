@@ -261,6 +261,7 @@
        (let [from    (quot n 2)
              bounded #(take (inc size) %)]
          (is (= size (count s)))
+         (is (= (hash-unordered-coll s) (hash s)))
          (is (= (range size) (bounded (seq s))))
          (is (= (range (dec size) -1 -1) (bounded (rseq s))))
          (is (= (range from size) (bounded (set/slice s from n))))
@@ -291,6 +292,33 @@
        (is (zero? @calls))
        (is (= (hash s) (hash s) (hash (with-meta s {:a 1}))))
        (is (= 1 @calls)))))
+
+#?(:cljs
+   (deftest test-set-hash-sharing
+     (let [calls (volatile! 0)
+           ;; Adjacent pairs cancel, so an unchanged subtree can have a zero sum.
+           item  (fn [n]
+                   (reify
+                     IDeref
+                     (-deref [_] n)
+                     IHash
+                     (-hash [_]
+                       (vswap! calls inc)
+                       (if (even? n) 2147483647 -2147483647))))
+           n     16384
+           base  (set/from-sorted-array #(compare @%1 @%2) (to-array (map item (range n))))
+           added (conj base (item n))
+           fewer (disj base (item 0))]
+       (is (zero? @calls))
+       (let [original (hash base)]
+         (is (= n @calls))
+         (doseq [edited [added fewer]]
+           (vreset! calls 0)
+           (let [h (hash edited)]
+             ;; These edits change one leaf each, at opposite ends of the tree.
+             (is (<= 1 @calls set/max-len))
+             (is (= (hash-unordered-coll edited) h))))
+         (is (= original (hash-unordered-coll base)))))))
 
 #?(:cljs
    (deftest test-reduce-whole-set
